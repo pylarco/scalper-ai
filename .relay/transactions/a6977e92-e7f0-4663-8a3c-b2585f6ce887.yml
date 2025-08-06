@@ -1,0 +1,738 @@
+uuid: a6977e92-e7f0-4663-8a3c-b2585f6ce887
+projectId: scalper-ai
+createdAt: '2025-08-06T03:05:25.261Z'
+linesAdded: 66
+linesRemoved: 10
+gitCommitMsg: 'feat: implement RSI and max drawdown to align with plan'
+promptSummary: >-
+  The user wants me to align the codebase with the provided docs/plan.md. I've
+  identified key areas for improvement: adding an RSI indicator for better
+  market analysis and implementing max drawdown calculation for more
+  comprehensive reporting. These changes involve modifying the analysis engine,
+  main backtesting loop, configuration, type definitions, and reporting module.
+reasoning:
+  - >-
+    Excellent! As an expert AI programmer, I will now align your codebase with
+    the architectural plan outlined in `docs/plan.md`. My focus will be on
+    enhancing the analysis capabilities by adding an RSI indicator and improving
+    the reporting by including a max drawdown calculation. This brings the
+    implementation closer to the goal of a comprehensive and extensible
+    backtesting framework.
+  - 'Here are the changes I''ll make:'
+  - >-
+    1.  **Enhance Market Analysis**: I'll implement an RSI (Relative Strength
+    Index) calculation in `src/analysis.ts` and integrate it into the
+    `MarketSnapshot`. This provides the LLM with crucial momentum information.
+  - >-
+    2.  **Add Max Drawdown Reporting**: I'll track the portfolio's peak value
+    during the backtest in `src/main.ts` and use it to calculate the maximum
+    drawdown, which will be displayed in the final report from
+    `src/reporting.ts`.
+  - >-
+    3.  **Refine Data Structures**: I'll update `src/types.ts` to include the
+    new data points (`rsi`, `maxDrawdown`, `peakValue`) and remove the unused
+    `btc` field from the `AccountState` for clarity.
+  - >-
+    4.  **Update Configuration**: I'll add an `ANALYSIS` section to
+    `src/config.ts` for RSI parameters and update the default LLM prompt to
+    include the new RSI data.
+  - Let's begin.
+  - '### Step 1: Updating Type Definitions'
+  - >-
+    First, I will update `src/types.ts` to reflect the new data we'll be
+    tracking. I'll add `rsi` to `MarketSnapshot` and the drawdown-related fields
+    to `AccountState`, while removing the unused `btc` property. I'll also
+    update the `AnalysisFn` signature.
+  - '### Step 2: Adding RSI Configuration and Updating Prompt'
+  - >-
+    Next, I'll modify `src/config.ts`. I'm adding a new `ANALYSIS` object to
+    manage parameters for indicators like RSI and updating the `PROMPT_TEMPLATE`
+    to include this new data point, giving the LLM more context.
+  - '### Step 3: Implementing RSI Calculation'
+  - >-
+    Now, I'll add the `calculateRSI` function to `src/analysis.ts` and integrate
+    it into `createMarketSnapshot`, as planned in the architecture document.
+  - '### Step 4: Integrating New Data into the LLM Prompt'
+  - >-
+    I'll update `src/llm.ts` to include the newly calculated `rsi` value when
+    creating the prompt for the language model.
+  - '### Step 5: Implementing Core Logic for Drawdown and State Management'
+  - >-
+    Here in `src/main.ts`, I'll update the backtesting loop. This includes
+    initializing the new `accountState` fields, passing the `config` to the
+    analysis function, and adding the logic to calculate the portfolio's value
+    and max drawdown on each iteration.
+  - '### Step 6: Updating the Final Report'
+  - >-
+    Finally, I'll update `src/reporting.ts` to display the calculated "Max
+    Drawdown," providing a more complete picture of the strategy's risk profile.
+  - >-
+    These changes successfully align the codebase with your project plan, making
+    the system more robust and insightful.
+operations:
+  - type: write
+    path: src/types.ts
+    content: |-
+      --- src/types.ts
+      +++ src/types.ts
+      @@ -9,9 +9,10 @@
+       export type MarketSnapshot = {
+         readonly currentPrice: number;
+         readonly timestamp: number;
+         readonly volume24h: number; // Example indicator
+         readonly buySellPressure: number; // Example derived metric
+      -  // Future indicators like RSI, MACD would go here
+      +  readonly rsi: number; // Relative Strength Index
+      +  // Future indicators like MACD would go here
+       };
+       
+       // LLM interaction types
+      @@ -43,18 +44,22 @@
+       
+       export type AccountState = {
+         readonly cash: number;
+      -  readonly btc: number;
+         readonly position: Position | null;
+         readonly trades: readonly Trade[];
+         readonly initialValue: number;
+      +  readonly peakValue: number; // For max drawdown calculation
+      +  readonly maxDrawdown: number; // In percentage
+       };
+       
+       // Configuration
+       export type AppConfig = z.infer<typeof configSchema>;
+       
+       // Core function types for dependency injection
+       export type DataFeeder = (path: string) => Promise<readonly OHLCV[]>;
+       export type AnalysisFn = (
+         currentData: OHLCV,
+      -  history: readonly OHLCV[]
+      +  history: readonly OHLCV[],
+      +  config: AppConfig,
+       ) => MarketSnapshot;
+       export type StrategyFn = (
+         account: AccountState,
+    patchStrategy: new-unified
+  - type: write
+    path: src/config.ts
+    content: >-
+      --- src/config.ts
+
+      +++ src/config.ts
+
+      @@ -7,14 +7,21 @@
+         PROMPT_TEMPLATE: z.string().default(`
+       Given the following market data:
+       - Current Price: {currentPrice}
+       - 24h Volume: {volume24h}
+       - Buy/Sell Pressure Ratio: {buySellPressure}
+      +- 14-period RSI: {rsi}
+       
+       Based on this data, should I BUY, SELL, or HOLD my position in BTC?
+      +An RSI above 70 indicates overbought conditions (potential SELL), and
+      below 30 indicates oversold conditions (potential BUY).
+       Provide your response as a JSON object with 'reasoning' and 'signal' fields.
+      -Example: {"reasoning": "The market shows strong upward momentum.",
+      "signal": "BUY"}
+
+      +Example: {"reasoning": "The RSI is below 30, indicating the asset is
+      oversold and may be due for a price bounce.", "signal": "BUY"}
+       `),
+      +  ANALYSIS: z.object({
+
+      +    RSI_PERIOD: z.number().int().positive().default(14),
+
+      +  }),
+         RISK_MANAGEMENT: z.object({
+           STOP_LOSS_PERCENTAGE: z.number().min(0).max(100).default(2.0),
+           TAKE_PROFIT_PERCENTAGE: z.number().min(0).max(100).default(4.0),
+    patchStrategy: new-unified
+  - type: write
+    path: src/analysis.ts
+    content: >-
+      --- src/analysis.ts
+
+      +++ src/analysis.ts
+
+      @@ -1,4 +1,4 @@
+
+      -import type { OHLCV, MarketSnapshot, AnalysisFn } from '@/types';
+
+      +import type { OHLCV, MarketSnapshot, AnalysisFn, AppConfig } from
+      '@/types';
+       
+       // Simple buy/sell pressure estimation from candle body and volume
+       const calculateBuySellPressure = (data: OHLCV): number => {
+      @@ -18,13 +18,48 @@
+           return totalVolume;
+       }
+       
+      +const calculateRSI = (currentData: OHLCV, history: readonly OHLCV[],
+      period: number): number => {
+
+      +    if (history.length < period) {
+
+      +        return 50; // Not enough data, return neutral RSI
+
+      +    }
+
+      +
+
+      +    const prices = [...history.map(h => h.close), currentData.close];
+
+      +    const changes = prices.slice(1).map((price, i) => price - prices[i]);
+
+      +
+
+      +    // We need 'period' changes, which means 'period + 1' prices.
+
+      +    // We take the last `period` changes for calculation.
+
+      +    const relevantChanges = changes.slice(-period);
+
+      +
+
+      +    const gains = relevantChanges.filter(change => change >
+      0).reduce((sum, gain) => sum + gain, 0);
+
+      +    const losses = relevantChanges.filter(change => change <
+      0).reduce((sum, loss) => sum + Math.abs(loss), 0);
+
+      +
+
+      +    if (losses === 0) {
+
+      +        return 100; // All gains, max RSI
+
+      +    }
+
+      +    if (gains === 0) {
+
+      +        return 0; // All losses, min RSI
+
+      +    }
+
+      +
+
+      +    const averageGain = gains / period;
+
+      +    const averageLoss = losses / period;
+
+      +
+
+      +    const rs = averageGain / averageLoss;
+
+      +    const rsi = 100 - (100 / (1 + rs));
+
+      +
+
+      +    return rsi;
+
+      +};
+
+      +
+       export const createMarketSnapshot: AnalysisFn = (
+         currentData: OHLCV,
+      -  history: readonly OHLCV[]
+
+      +  history: readonly OHLCV[],
+
+      +  config: AppConfig
+       ): MarketSnapshot => {
+         return Object.freeze({
+           currentPrice: currentData.close,
+           timestamp: currentData.timestamp,
+           volume24h: calculate24hVolume(currentData, history),
+           buySellPressure: calculateBuySellPressure(currentData),
+      +    rsi: calculateRSI(currentData, history, config.ANALYSIS.RSI_PERIOD),
+         });
+       };
+    patchStrategy: new-unified
+  - type: write
+    path: src/llm.ts
+    content: |-
+      --- src/llm.ts
+      +++ src/llm.ts
+      @@ -48,7 +48,8 @@
+         return template
+           .replace('{currentPrice}', snapshot.currentPrice.toFixed(2))
+           .replace('{volume24h}', snapshot.volume24h.toFixed(2))
+      -    .replace('{buySellPressure}', snapshot.buySellPressure.toFixed(4));
+      +    .replace('{buySellPressure}', snapshot.buySellPressure.toFixed(4))
+      +    .replace('{rsi}', snapshot.rsi.toFixed(2));
+       };
+       
+       export const getTradingSignal = async (
+    patchStrategy: new-unified
+  - type: write
+    path: src/main.ts
+    content: >-
+      --- src/main.ts
+
+      +++ src/main.ts
+
+      @@ -42,10 +42,11 @@
+       
+         let accountState: AccountState = {
+           cash: config.ACCOUNT.INITIAL_CASH,
+      -    btc: 0,
+           position: null,
+           trades: [],
+           initialValue: config.ACCOUNT.INITIAL_CASH,
+      +    peakValue: config.ACCOUNT.INITIAL_CASH,
+
+      +    maxDrawdown: 0,
+         };
+       
+         // The main backtesting loop
+      @@ -54,7 +55,7 @@
+           const history = historicalData.slice(0, i);
+           
+           // 1. Analyze market
+      -    const marketSnapshot = createMarketSnapshot(currentData, history);
+
+      +    const marketSnapshot = createMarketSnapshot(currentData, history,
+      config);
+       
+           // 2. Get signal from LLM (only if not in a position already)
+           // In a simple model, we only decide to enter. Exits are handled by SL/TP.
+      @@ -71,6 +72,21 @@
+             signal,
+             currentData,
+           );
+      +
+
+      +    // After executing trade, update PnL and drawdown
+
+      +    const currentPortfolioValue = accountState.cash +
+      (accountState.position ? accountState.position.size * currentData.close :
+      0);
+
+      +    const peakValue = Math.max(accountState.peakValue,
+      currentPortfolioValue);
+
+      +    const drawdown = (peakValue - currentPortfolioValue) / peakValue;
+
+      +    const maxDrawdown = Math.max(accountState.maxDrawdown, drawdown);
+
+      +
+
+      +    accountState = {
+
+      +        ...accountState,
+
+      +        peakValue,
+
+      +        maxDrawdown,
+
+      +    };
+         }
+       
+         // 4. Finalize and report
+    patchStrategy: new-unified
+  - type: write
+    path: src/reporting.ts
+    content: |-
+      --- src/reporting.ts
+      +++ src/reporting.ts
+      @@ -10,7 +10,7 @@
+       };
+       
+       export const generateReport: ReportingFn = (finalState: AccountState) => {
+      -    const { trades, initialValue } = finalState;
+      +    const { trades, initialValue, maxDrawdown } = finalState;
+           
+           // Final value is cash on hand. If a position was open, it should be closed before calling reporting.
+           const finalValue = finalState.cash;
+      @@ -29,6 +29,7 @@
+       Total PnL:             ${totalPnlColor(formatCurrency(totalPnl))} (${totalPnlColor(formatPercentage(totalPnlPercentage))})
+       Total Trades:          ${chalk.white(trades.length)}
+       Win Rate:              ${chalk.white(formatPercentage(winRate))}
+      +Max Drawdown:          ${chalk.red(formatPercentage(maxDrawdown * 100))}
+         - Wins:              ${chalk.green(wins.length)}
+         - Losses:            ${chalk.red(losses.length)}
+           `);
+    patchStrategy: new-unified
+snapshot:
+  src/types.ts: |-
+    import { z } from 'zod';
+    import { configSchema } from '@/config';
+
+    // Basic data types
+    export type OHLCV = {
+      readonly timestamp: number;
+      readonly open: number;
+      readonly high: number;
+      readonly low: number;
+      readonly close: number;
+      readonly volume: number;
+    };
+
+    // Enriched data with analysis
+    export type MarketSnapshot = {
+      readonly currentPrice: number;
+      readonly timestamp: number;
+      readonly volume24h: number; // Example indicator
+      readonly buySellPressure: number; // Example derived metric
+      // Future indicators like RSI, MACD would go here
+    };
+
+    // LLM interaction types
+    export type TradingSignal = 'BUY' | 'SELL' | 'HOLD';
+
+    export const LLMResponseSchema = z.object({
+      reasoning: z.string(),
+      signal: z.enum(['BUY', 'SELL', 'HOLD']),
+    });
+    export type LLMResponse = z.infer<typeof LLMResponseSchema>;
+
+    export type LLMProvider = (prompt: string) => Promise<LLMResponse>;
+
+    // Trading and account state
+    export type Position = {
+      readonly entryPrice: number;
+      readonly size: number; // in BTC
+      readonly type: 'LONG' | 'SHORT';
+      readonly entryTimestamp: number;
+    };
+
+    export type Trade = {
+      readonly entryTimestamp: number;
+      readonly exitTimestamp: number;
+      readonly entryPrice: number;
+      readonly exitPrice: number;
+      readonly size: number;
+      readonly pnl: number;
+      readonly pnlPercentage: number;
+    };
+
+    export type AccountState = {
+      readonly cash: number;
+      readonly btc: number;
+      readonly position: Position | null;
+      readonly trades: readonly Trade[];
+      readonly initialValue: number;
+    };
+
+    // Configuration
+    export type AppConfig = z.infer<typeof configSchema>;
+
+    // Core function types for dependency injection
+    export type DataFeeder = (path: string) => Promise<readonly OHLCV[]>;
+    export type AnalysisFn = (
+      currentData: OHLCV,
+      history: readonly OHLCV[]
+    ) => MarketSnapshot;
+    export type StrategyFn = (
+      account: AccountState,
+      signal: TradingSignal,
+      currentData: OHLCV,
+    ) => AccountState;
+    export type ReportingFn = (finalState: AccountState) => void;
+  src/config.ts: >-
+    import { z } from 'zod';
+
+    import path from 'path';
+
+
+    export const configSchema = z.object({
+      DATA_FILE_PATH: z.string().default(path.join(process.cwd(), 'data', 'btc_1h_sample.csv')),
+      LLM_PROVIDER: z.enum(['MOCK', 'GEMINI', 'OPENAI']).default('MOCK'),
+      PROMPT_TEMPLATE: z.string().default(`
+    Given the following market data:
+
+    - Current Price: {currentPrice}
+
+    - 24h Volume: {volume24h}
+
+    - Buy/Sell Pressure Ratio: {buySellPressure}
+
+
+    Based on this data, should I BUY, SELL, or HOLD my position in BTC?
+
+    Provide your response as a JSON object with 'reasoning' and 'signal' fields.
+
+    Example: {"reasoning": "The market shows strong upward momentum.", "signal":
+    "BUY"}
+
+    `),
+      RISK_MANAGEMENT: z.object({
+        STOP_LOSS_PERCENTAGE: z.number().min(0).max(100).default(2.0),
+        TAKE_PROFIT_PERCENTAGE: z.number().min(0).max(100).default(4.0),
+        POSITION_SIZE_PERCENTAGE: z.number().min(0).max(100).default(50.0), // % of cash to use per trade
+      }),
+      ACCOUNT: z.object({
+        INITIAL_CASH: z.number().positive().default(10000),
+      }),
+    });
+
+
+    // Parse from environment variables, but use defaults if not set.
+
+    // This allows for easy overrides via `DATA_FILE_PATH=... bun run index.ts`
+
+    export const config = configSchema.parse(process.env);
+  src/analysis.ts: >-
+    import type { OHLCV, MarketSnapshot, AnalysisFn } from '@/types';
+
+
+    // Simple buy/sell pressure estimation from candle body and volume
+
+    const calculateBuySellPressure = (data: OHLCV): number => {
+      const bodySize = data.close - data.open;
+      const priceRange = data.high - data.low;
+
+      if (priceRange === 0) return 0.5; // Neutral if no price movement
+
+      // Normalize body size by the total range to get a value between -1 and 1
+      const pressure = bodySize / priceRange;
+      return (pressure + 1) / 2; // Scale to 0-1 range
+    };
+
+
+    const calculate24hVolume = (currentData: OHLCV, history: readonly OHLCV[]):
+    number => {
+        // Assuming 1h data, so 24 periods
+        const relevantHistory = history.slice(-23); // Last 23 + current one
+        const totalVolume = relevantHistory.reduce((sum, item) => sum + item.volume, currentData.volume);
+        return totalVolume;
+    }
+
+
+    export const createMarketSnapshot: AnalysisFn = (
+      currentData: OHLCV,
+      history: readonly OHLCV[]
+    ): MarketSnapshot => {
+      return Object.freeze({
+        currentPrice: currentData.close,
+        timestamp: currentData.timestamp,
+        volume24h: calculate24hVolume(currentData, history),
+        buySellPressure: calculateBuySellPressure(currentData),
+      });
+    };
+  src/llm.ts: |-
+    import type {
+      LLMProvider,
+      LLMResponse,
+      MarketSnapshot,
+      AppConfig,
+      TradingSignal
+    } from '@/types';
+    import { LLMResponseSchema } from '@/types';
+
+    // Mock provider that returns random signals for testing
+    const createMockLLMProvider = (): LLMProvider => {
+      return async (prompt: string): Promise<LLMResponse> => {
+        // Simulate network delay
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        const signals = ['BUY', 'SELL', 'HOLD'] as const;
+        const randomSignal = signals[Math.floor(Math.random() * signals.length)];
+        
+        // console.log(`LLM Mock: Responding with ${randomSignal}.`);
+
+        return {
+          reasoning: `This is a mock response. The signal is randomly chosen as ${randomSignal}.`,
+          signal: randomSignal,
+        };
+      };
+    };
+
+    const getLLMProvider = (config: AppConfig): LLMProvider => {
+      switch (config.LLM_PROVIDER) {
+        case 'MOCK':
+          console.log('Using MOCK LLM Provider.');
+          return createMockLLMProvider();
+        case 'GEMINI':
+          // Placeholder for future Gemini implementation
+          throw new Error('GEMINI provider is not yet implemented.');
+        case 'OPENAI':
+          // Placeholder for future OpenAI implementation
+          throw new Error('OPENAI provider is not yet implemented.');
+        default:
+          throw new Error(`Unknown LLM provider: ${config.LLM_PROVIDER}`);
+      }
+    };
+
+    const createPrompt = (
+      snapshot: MarketSnapshot,
+      template: string
+    ): string => {
+      return template
+        .replace('{currentPrice}', snapshot.currentPrice.toFixed(2))
+        .replace('{volume24h}', snapshot.volume24h.toFixed(2))
+        .replace('{buySellPressure}', snapshot.buySellPressure.toFixed(4));
+    };
+
+    export const getTradingSignal = async (
+      snapshot: MarketSnapshot,
+      config: AppConfig
+    ): Promise<TradingSignal> => {
+      const provider = getLLMProvider(config);
+      const prompt = createPrompt(snapshot, config.PROMPT_TEMPLATE);
+      
+      // A real implementation would have more robust error handling and retries
+      const response = await provider(prompt);
+      
+      const parsed = LLMResponseSchema.safeParse(response);
+      if (!parsed.success) {
+        console.error('LLM response validation failed:', parsed.error);
+        // Default to HOLD on invalid response
+        return 'HOLD';
+      }
+      
+      return parsed.data.signal;
+    };
+  src/main.ts: >-
+    import { config } from '@/config';
+
+    import { loadData } from '@/data';
+
+    import { createMarketSnapshot } from '@/analysis';
+
+    import { getTradingSignal } from '@/llm';
+
+    import { createStrategyRunner } from '@/trading';
+
+    import { generateReport } from '@/reporting';
+
+    import type { AccountState, Trade } from '@/types';
+
+
+    const closeFinalPosition = (accountState: AccountState, lastPrice: number,
+    lastTimestamp: number): AccountState => {
+        if (!accountState.position) {
+            return accountState;
+        }
+        
+        console.log('Closing open position at the end of the backtest...');
+        const { position } = accountState;
+        const finalTradeValue = lastPrice * position.size;
+        const finalTrade: Trade = {
+            entryTimestamp: position.entryTimestamp,
+            exitTimestamp: lastTimestamp,
+            entryPrice: position.entryPrice,
+            exitPrice: lastPrice,
+            size: position.size,
+            pnl: (lastPrice - position.entryPrice) * position.size,
+            pnlPercentage: ((lastPrice - position.entryPrice) / position.entryPrice) * 100,
+        };
+
+        return {
+            ...accountState,
+            cash: accountState.cash + finalTradeValue,
+            position: null,
+            trades: [...accountState.trades, Object.freeze(finalTrade)],
+        };
+    }
+
+
+
+    export const main = async () => {
+      console.log('Starting Scalper.ai backtest...');
+      console.log('Configuration:', config);
+
+      const historicalData = await loadData(config.DATA_FILE_PATH);
+      if (historicalData.length === 0) {
+        console.error('No data to process. Exiting.');
+        return;
+      }
+      
+      const runStrategy = createStrategyRunner(config);
+
+      let accountState: AccountState = {
+        cash: config.ACCOUNT.INITIAL_CASH,
+        btc: 0,
+        position: null,
+        trades: [],
+        initialValue: config.ACCOUNT.INITIAL_CASH,
+      };
+
+      // The main backtesting loop
+      for (let i = 0; i < historicalData.length; i++) {
+        const currentData = historicalData[i];
+        const history = historicalData.slice(0, i);
+        
+        // 1. Analyze market
+        const marketSnapshot = createMarketSnapshot(currentData, history);
+
+        // 2. Get signal from LLM (only if not in a position already)
+        // In a simple model, we only decide to enter. Exits are handled by SL/TP.
+        const signal = accountState.position 
+          ? 'HOLD' 
+          : await getTradingSignal(marketSnapshot, config);
+
+        if (i % 10 === 0) { // Log progress periodically
+            console.log(`[${new Date(currentData.timestamp * 1000).toISOString()}] Price: ${marketSnapshot.currentPrice.toFixed(2)}, Signal: ${signal}, Cash: ${accountState.cash.toFixed(2)}`);
+        }
+
+        // 3. Execute strategy
+        accountState = runStrategy(
+          accountState,
+          signal,
+          currentData,
+        );
+      }
+
+      // 4. Finalize and report
+      accountState = closeFinalPosition(
+          accountState,
+          historicalData[historicalData.length - 1].close,
+          historicalData[historicalData.length - 1].timestamp
+      );
+
+      generateReport(accountState);
+    };
+  src/reporting.ts: >-
+    import chalk from 'chalk';
+
+    import type { AccountState, ReportingFn, Trade } from '@/types';
+
+
+    const formatCurrency = (value: number) => {
+        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+    };
+
+
+    const formatPercentage = (value: number) => {
+        return `${value.toFixed(2)}%`;
+    };
+
+
+    export const generateReport: ReportingFn = (finalState: AccountState) => {
+        const { trades, initialValue } = finalState;
+        
+        // Final value is cash on hand. If a position was open, it should be closed before calling reporting.
+        const finalValue = finalState.cash;
+        const totalPnl = finalValue - initialValue;
+        const totalPnlPercentage = (totalPnl / initialValue) * 100;
+
+        const wins = trades.filter(t => t.pnl > 0);
+        const losses = trades.filter(t => t.pnl <= 0);
+        const winRate = trades.length > 0 ? (wins.length / trades.length) * 100 : 0;
+
+        const totalPnlColor = totalPnl > 0 ? chalk.green : chalk.red;
+
+        console.log(chalk.bold.cyan('\n--- Backtest Summary ---'));
+        console.log(`
+    Initial Account Value: ${chalk.yellow(formatCurrency(initialValue))}
+
+    Final Account Value:   ${chalk.yellow(formatCurrency(finalValue))}
+
+    --------------------------
+
+    Total PnL:             ${totalPnlColor(formatCurrency(totalPnl))}
+    (${totalPnlColor(formatPercentage(totalPnlPercentage))})
+
+    Total Trades:          ${chalk.white(trades.length)}
+
+    Win Rate:              ${chalk.white(formatPercentage(winRate))}
+      - Wins:              ${chalk.green(wins.length)}
+      - Losses:            ${chalk.red(losses.length)}
+        `);
+        
+        if (finalState.position) {
+            console.log(chalk.yellow(`Warning: Report generated with an open position. PnL may be inaccurate.`));
+        }
+    };
+approved: true

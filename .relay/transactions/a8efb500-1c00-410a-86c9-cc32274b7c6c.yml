@@ -1,0 +1,369 @@
+uuid: a8efb500-1c00-410a-86c9-cc32274b7c6c
+projectId: scalper-ai
+createdAt: '2025-08-06T03:41:04.048Z'
+linesAdded: 20
+linesRemoved: 15
+gitCommitMsg: 'fix: Resolve TS errors and improve ATR calculation'
+promptSummary: >-
+  Fix two TypeScript errors. One is a type incompatibility in `run_backtest.ts`
+  due to type widening in a ternary operator. The other is a missing `ema`
+  export from `simple-statistics` in `src/lib/analysis.ts`.
+reasoning:
+  - >-
+    I've identified two errors reported by the TypeScript compiler and will
+    address them with the following changes.
+  - >-
+    1.  **`run_backtest.ts` Type Error**: The `decision` variable was being
+    inferred with a `signal` type of `string` instead of the more specific
+    `'BUY' | 'SELL' | 'HOLD'`. This was due to the ternary operator widening the
+    type. I will fix this by adding an explicit `LLMDecision` type annotation to
+    the `decision` constant, ensuring type correctness.
+  - >-
+    2.  **`src/lib/analysis.ts` Import Error**: The `ema` function is not
+    exported by the `simple-statistics` library's type definitions, causing an
+    import error. I will resolve this by:
+  - '*   Replacing the dependency on `ema` with `mean`, which is available.'
+  - >-
+    *   Refactoring the `calculateATR` function to correctly calculate the
+    Average True Range. The previous implementation had a latent bug where it
+    used an incomplete history slice. The new implementation correctly
+    calculates `period` true ranges using `period + 1` data points and then
+    finds their mean. This approach is not only correct but also consistent with
+    the simplified RSI calculation already present in the file.
+  - Here are the code patches for the files.
+  - First, I'll fix the type error in `run_backtest.ts`.
+  - >-
+    Next, I'll fix the `ema` import and `calculateATR` logic in
+    `src/lib/analysis.ts`.
+operations:
+  - type: write
+    path: run_backtest.ts
+    content: |-
+      <<<<<<< SEARCH
+          // 2. Get signal from LLM (only decide to enter if not in a position)
+          const decision = accountState.position
+            ? { signal: 'HOLD', reasoning: 'Already in position.', confidence: 1.0 }
+            : await getLLMDecision(marketSnapshot, config);
+      =======
+          // 2. Get signal from LLM (only decide to enter if not in a position)
+          const decision: LLMDecision = accountState.position
+            ? { signal: 'HOLD', reasoning: 'Already in position.', confidence: 1.0 }
+            : await getLLMDecision(marketSnapshot, config);
+      >>>>>>> REPLACE
+    patchStrategy: multi-search-replace
+  - type: write
+    path: src/lib/analysis.ts
+    content: >-
+      --- src/lib/analysis.ts
+
+      +++ src/lib/analysis.ts
+
+      @@ -1,5 +1,5 @@
+       import type { OHLCV, MarketSnapshot, AnalysisFn, AppConfig } from '@/types';
+      -import { ema } from 'simple-statistics';
+
+      +import { mean } from 'simple-statistics';
+       
+       // Calculate RSI (Relative Strength Index)
+       const calculateRSI = (
+      @@ -34,25 +34,29 @@
+       
+       // Calculate ATR (Average True Range) for volatility
+       const calculateATR = (history: readonly OHLCV[], period: number): number => {
+      -    if (history.length < period) return 0;
+
+      +  // We need `period` true ranges, which requires `period + 1` data
+      points.
+
+      +  if (history.length < period + 1) return 0;
+       
+      -    const relevantHistory = history.slice(-period);
+
+      -    const trueRanges = relevantHistory.map((candle, i) => {
+
+      -        if (i === 0) return candle.high - candle.low;
+
+      -        const prev = relevantHistory[i-1];
+
+      -        if(!prev) return candle.high - candle.low;
+
+      +  const relevantHistory = history.slice(-(period + 1));
+
+      +  const trueRanges: number[] = [];
+       
+      -        const highLow = candle.high - candle.low;
+
+      -        const highPrevClose = Math.abs(candle.high - prev.close);
+
+      -        const lowPrevClose = Math.abs(candle.low - prev.close);
+
+      -        return Math.max(highLow, highPrevClose, lowPrevClose);
+
+      -    });
+
+      +  for (let i = 1; i < relevantHistory.length; i++) {
+
+      +    const candle = relevantHistory[i]!;
+
+      +    const prev = relevantHistory[i - 1]!;
+       
+      -    const smoothedATR = ema(trueRanges, period);
+
+      -    return smoothedATR[smoothedATR.length - 1] ?? 0;
+
+      +    const highLow = candle.high - candle.low;
+
+      +    const highPrevClose = Math.abs(candle.high - prev.close);
+
+      +    const lowPrevClose = Math.abs(candle.low - prev.close);
+
+      +    trueRanges.push(Math.max(highLow, highPrevClose, lowPrevClose));
+
+      +  }
+
+      +
+
+      +  if (trueRanges.length === 0) return 0;
+
+      +
+
+      +  // A simple ATR is the average of the true ranges.
+
+      +  // This is consistent with the simplified RSI calculation method in
+      this file.
+
+      +  return mean(trueRanges);
+       };
+       
+       // Calculate price change momentum over various periods
+       const calculateMomentum = (
+    patchStrategy: new-unified
+snapshot:
+  run_backtest.ts: >-
+    import { config } from './src/lib/config';
+
+    import { loadData } from './src/lib/data-feeder';
+
+    import { createMarketSnapshot } from './src/lib/analysis';
+
+    import { getLLMDecision } from './src/lib/llm';
+
+    import { createBacktestEngine } from './src/lib/backtest-engine';
+
+    import { generateReport } from './src/lib/reporting';
+
+    import type { AccountState, Trade, OHLCV } from './src/types';
+
+    import chalk from 'chalk';
+
+
+    const closeFinalPosition = (accountState: AccountState, lastCandle: OHLCV):
+    AccountState => {
+        if (!accountState.position) {
+            return accountState;
+        }
+        
+        console.log(chalk.yellow('Closing open position at the end of the backtest...'));
+        const { position } = accountState;
+        const finalTradeValue = lastCandle.close * position.size;
+        const finalTrade: Trade = {
+            entryTimestamp: position.entryTimestamp,
+            exitTimestamp: lastCandle.timestamp,
+            entryPrice: position.entryPrice,
+            exitPrice: lastCandle.close,
+            size: position.size,
+            pnl: (lastCandle.close - position.entryPrice) * position.size,
+            pnlPercentage: ((lastCandle.close - position.entryPrice) / position.entryPrice) * 100,
+        };
+
+        return {
+            ...accountState,
+            cash: accountState.cash + finalTradeValue,
+            position: null,
+            trades: [...accountState.trades, Object.freeze(finalTrade)],
+        };
+    }
+
+
+
+    const main = async () => {
+      console.log(chalk.bold.inverse(' --- Starting Scalper.ai Backtest --- '));
+      
+      const historicalData = await loadData(config.data.file_path);
+      if (historicalData.length === 0) {
+        console.error('No data to process. Exiting.');
+        return;
+      }
+      
+      const runBacktest = createBacktestEngine(config);
+
+      let accountState: AccountState = {
+        cash: config.account.initial_cash,
+        position: null,
+        trades: [],
+        initialValue: config.account.initial_cash,
+        peakValue: config.account.initial_cash,
+        maxDrawdown: 0,
+      };
+
+      // The main backtesting loop
+      for (let i = 0; i < historicalData.length; i++) {
+        const currentData = historicalData[i];
+        if (!currentData) continue;
+        // Slice up to `i` to get history *before* the current point
+        const history = historicalData.slice(0, i);
+        
+        // 1. Analyze market (using history + current data point)
+        const marketSnapshot = createMarketSnapshot(currentData, history, config);
+
+        // 2. Get signal from LLM (only decide to enter if not in a position)
+        const decision = accountState.position
+          ? { signal: 'HOLD', reasoning: 'Already in position.', confidence: 1.0 }
+          : await getLLMDecision(marketSnapshot, config);
+
+        if (i % 100 === 0) { // Log progress periodically
+            const status = accountState.position ? `IN POS @ ${accountState.position.entryPrice.toFixed(2)}` : 'FLAT';
+            console.log(`[${new Date(currentData.timestamp * 1000).toISOString()}] Price: ${marketSnapshot.currentPrice.toFixed(2)}, Signal: ${decision.signal}, Status: ${status}, Cash: ${accountState.cash.toFixed(2)}`);
+        }
+
+        // 3. Execute strategy
+        accountState = runBacktest(
+          accountState,
+          decision,
+          currentData,
+        );
+
+        // 4. Update portfolio value and drawdown after trade execution
+        const currentPortfolioValue = accountState.cash + (accountState.position ? accountState.position.size * currentData.close : 0);
+        const peakValue = Math.max(accountState.peakValue, currentPortfolioValue);
+        const drawdown = peakValue > 0 ? (peakValue - currentPortfolioValue) / peakValue : 0;
+        const maxDrawdown = Math.max(accountState.maxDrawdown, drawdown);
+
+        accountState = { ...accountState, peakValue, maxDrawdown };
+      }
+
+      // 5. Finalize and report
+      const lastDataPoint = historicalData[historicalData.length - 1];
+      if (lastDataPoint) {
+          accountState = closeFinalPosition(accountState, lastDataPoint);
+      }
+
+      generateReport(accountState, config);
+      console.log(chalk.bold.inverse(' --- Backtest Complete --- '));
+    };
+
+
+    main().catch((err: unknown) => {
+        console.error("An unexpected error occurred:", err);
+        process.exit(1);
+    });
+  src/lib/analysis.ts: >-
+    import type { OHLCV, MarketSnapshot, AnalysisFn, AppConfig } from '@/types';
+
+    import { ema } from 'simple-statistics';
+
+
+    // Calculate RSI (Relative Strength Index)
+
+    const calculateRSI = (
+      history: readonly OHLCV[],
+      period: number,
+    ): number => {
+      if (history.length < period + 1) return 50; // Neutral if not enough data
+
+      const relevantHistory = history.slice(-(period + 1));
+      let gains = 0;
+      let losses = 0;
+
+      for (let i = 1; i < relevantHistory.length; i++) {
+        const current = relevantHistory[i];
+        const prev = relevantHistory[i-1];
+        if(!current || !prev) continue;
+        const change = current.close - prev.close;
+        if (change > 0) {
+          gains += change;
+        } else {
+          losses += Math.abs(change);
+        }
+      }
+      
+      if (losses === 0) return 100;
+      
+      const avgGain = gains / period;
+      const avgLoss = losses / period;
+      
+      const rs = avgGain / avgLoss;
+      return 100 - (100 / (1 + rs));
+    };
+
+
+    // Calculate ATR (Average True Range) for volatility
+
+    const calculateATR = (history: readonly OHLCV[], period: number): number =>
+    {
+        if (history.length < period) return 0;
+
+        const relevantHistory = history.slice(-period);
+        const trueRanges = relevantHistory.map((candle, i) => {
+            if (i === 0) return candle.high - candle.low;
+            const prev = relevantHistory[i-1];
+            if(!prev) return candle.high - candle.low;
+
+            const highLow = candle.high - candle.low;
+            const highPrevClose = Math.abs(candle.high - prev.close);
+            const lowPrevClose = Math.abs(candle.low - prev.close);
+            return Math.max(highLow, highPrevClose, lowPrevClose);
+        });
+
+        const smoothedATR = ema(trueRanges, period);
+        return smoothedATR[smoothedATR.length - 1] ?? 0;
+    };
+
+
+    // Calculate price change momentum over various periods
+
+    const calculateMomentum = (
+      history: readonly OHLCV[],
+      periods: readonly number[],
+    ): readonly { period: number; change: number }[] => {
+      const currentPrice = history[history.length - 1]?.close;
+      if (!currentPrice) return [];
+
+      return periods.map(period => {
+        if (history.length < period) {
+          return { period, change: 0 };
+        }
+        const pastPrice = history[history.length - period]?.close;
+        if (pastPrice === undefined || pastPrice === 0) {
+          return { period, change: 0 };
+        }
+        const change = ((currentPrice - pastPrice) / pastPrice) * 100;
+        return { period, change };
+      });
+    };
+
+
+    const calculate24hVolume = (history: readonly OHLCV[]): number => {
+        const relevantHistory = history.slice(-24); // Assuming 1h data
+        return relevantHistory.reduce((sum, item) => sum + item.volume, 0);
+    };
+
+
+    export const createMarketSnapshot: AnalysisFn = (
+      currentData: OHLCV,
+      history: readonly OHLCV[],
+      config: AppConfig,
+    ): MarketSnapshot => {
+      // The history for calculation should include the current point
+      const fullHistory = [...history, currentData];
+
+      return Object.freeze({
+        currentPrice: currentData.close,
+        timestamp: currentData.timestamp,
+        volume24h: calculate24hVolume(fullHistory),
+        rsi: calculateRSI(fullHistory, config.analysis.rsi_period),
+        atr: calculateATR(fullHistory, config.analysis.volatility_period),
+        momentum: calculateMomentum(fullHistory, config.analysis.momentum_periods),
+      });
+    };
+approved: true

@@ -1,0 +1,18 @@
+data:
+  file_path: "data/btc_1h_sample.csv" # relative to project root
+
+analysis:
+  rsi_period: 14
+  momentum_periods: [1, 4, 12, 24] # in data periods (e.g., hours for 1h data)
+  volatility_period: 20 # for ATR
+
+risk_management:
+  stop_loss_percentage: 2.0
+  take_profit_percentage: 4.0
+  # % of available cash to use per trade
+  position_size_percentage: 50.0 
+
+account:
+  initial_cash: 10000
+  # Annualized risk-free rate for Sharpe Ratio calculation
+  risk_free_rate: 0.02

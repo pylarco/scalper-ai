@@ -1,4 +1,22 @@
+===
+
+implement mastra
+
+===
+
+create the comprehensive detailed drizzle-schema
+
+===
+
+remove keywordAI feature, just use local log
+
+===
+
 create the most comprehensive readme that useful for regular user, technical user, programmer, trader user
+
+===
+
+I want scalper-ai to be as advanced-production ready as crypto_bot4.5 but stay within backtesting of past historical data
 
 ===
 

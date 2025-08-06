@@ -1,0 +1,485 @@
+uuid: 44f932e6-a006-4074-a0ae-0f15c7e10c79
+projectId: scalper-ai
+createdAt: '2025-08-06T03:00:30.967Z'
+linesAdded: 16
+linesRemoved: 15
+gitCommitMsg: 'refactor(trading): Improve SL/TP simulation accuracy'
+promptSummary: >-
+  User asked me to ensure my implementation aligns with `docs/plan.md`. I
+  identified an improvement in the simulation logic for stop-loss/take-profit to
+  make it more realistic and am implementing the necessary changes.
+reasoning:
+  - >-
+    I've reviewed the implementation and found an area for improvement to better
+    align the simulation's accuracy with the project's goals outlined in
+    `docs/plan.md`.
+  - >-
+    The original implementation checked for stop-loss and take-profit conditions
+    using only the closing price of each time interval. A more realistic
+    backtest should consider the high and low prices of the interval, as a
+    stop-loss or take-profit level could be hit and executed intra-candle before
+    the period closes.
+  - I will now update the code to incorporate this more accurate check.
+  - '### 1. Update Core Types'
+  - >-
+    First, I'll update the `StrategyFn` type signature to pass the entire
+    `OHLCV` data object for the current cycle, rather than just the price and
+    timestamp. This gives the strategy engine access to the high and low prices.
+  - '### 2. Refine the Strategy Engine for Better Accuracy'
+  - >-
+    Next, I'll modify the trading logic in `src/trading.ts`. The
+    `updateOpenPositions` function will now use the `high` and `low` from the
+    `currentData` object to check if take-profit or stop-loss levels were
+    breached during the time period. The `createStrategyRunner` will be updated
+    to handle the new function signature.
+  - '### 3. Update the Main Backtesting Loop'
+  - >-
+    Finally, I'll update the main loop in `src/main.ts` to pass the full
+    `currentData` object to the strategy runner, completing the refactor.
+operations:
+  - type: write
+    path: src/types.ts
+    content: |-
+      <<<<<<< SEARCH
+      export type StrategyFn = (
+        account: AccountState,
+        signal: TradingSignal,
+        currentPrice: number,
+        currentTimestamp: number,
+      ) => AccountState;
+      =======
+      export type StrategyFn = (
+        account: AccountState,
+        signal: TradingSignal,
+        currentData: OHLCV,
+      ) => AccountState;
+      >>>>>>> REPLACE
+    patchStrategy: multi-search-replace
+  - type: write
+    path: src/trading.ts
+    content: >-
+      --- src/trading.ts
+
+      +++ src/trading.ts
+
+      @@ -52,14 +52,13 @@
+       
+       const updateOpenPositions = (
+         account: AccountState,
+      -  currentPrice: number,
+
+      -  currentTimestamp: number,
+
+      +  currentData: OHLCV,
+         config: AppConfig
+       ): AccountState => {
+         if (!account.position) {
+      @@ -74,18 +73,19 @@
+         const stopLossPrice = entryPrice * (1 - STOP_LOSS_PERCENTAGE / 100);
+         const takeProfitPrice = entryPrice * (1 + TAKE_PROFIT_PERCENTAGE / 100);
+       
+      +  // In a single candle, check for take profit first (favorable to the
+      trader).
+         let triggerPrice: number | null = null;
+      -  if (currentPrice <= stopLossPrice) {
+
+      -    console.log(`-- Stop-loss triggered at ${currentPrice.toFixed(2)}
+      --`);
+
+      +  if (currentData.high >= takeProfitPrice) {
+
+      +    console.log(`-- Take-profit triggered at
+      ${takeProfitPrice.toFixed(2)} --`);
+
+      +    triggerPrice = takeProfitPrice;
+
+      +  } else if (currentData.low <= stopLossPrice) {
+
+      +    console.log(`-- Stop-loss triggered at ${stopLossPrice.toFixed(2)}
+      --`);
+           triggerPrice = stopLossPrice;
+      -  } else if (currentPrice >= takeProfitPrice) {
+
+      -    console.log(`-- Take-profit triggered at ${currentPrice.toFixed(2)}
+      --`);
+
+      -    triggerPrice = takeProfitPrice;
+         }
+         
+         if (triggerPrice) {
+           // We pass currentTimestamp because that's when the check happens
+      -    return executeSell(account, triggerPrice, currentTimestamp);
+
+      +    return executeSell(account, triggerPrice, currentData.timestamp);
+         }
+       
+         return account;
+      @@ -97,22 +96,24 @@
+         return (
+           account: AccountState,
+           signal: TradingSignal,
+      -    currentPrice: number,
+
+      -    currentTimestamp: number,
+
+      +    currentData: OHLCV,
+         ): AccountState => {
+      -    const accountAfterSLTP = updateOpenPositions(account, currentPrice,
+      currentTimestamp, config);
+
+      +    // 1. First, check if an existing position should be closed due to
+      SL/TP.
+
+      +    const accountAfterSLTP = updateOpenPositions(account, currentData,
+      config);
+           
+           // If a position was closed by SL/TP, don't open a new one in the same cycle
+           if (accountAfterSLTP.position !== account.position) {
+             return accountAfterSLTP;
+           }
+       
+      +    // 2. If no SL/TP, then act on the LLM signal using the closing
+      price.
+
+      +    const { close: currentPrice, timestamp: currentTimestamp } =
+      currentData;
+           switch (signal) {
+             case 'BUY':
+               return executeBuy(accountAfterSLTP, currentPrice, currentTimestamp, config);
+             case 'SELL':
+      +        // A 'SELL' signal from the LLM closes the current long position.
+               return executeSell(accountAfterSLTP, currentPrice, currentTimestamp);
+             case 'HOLD':
+             default:
+    patchStrategy: new-unified
+  - type: write
+    path: src/main.ts
+    content: |-
+      <<<<<<< SEARCH
+          // 3. Execute strategy
+          accountState = runStrategy(
+            accountState,
+            signal,
+            marketSnapshot.currentPrice,
+            marketSnapshot.timestamp,
+          );
+      =======
+          // 3. Execute strategy
+          accountState = runStrategy(
+            accountState,
+            signal,
+            currentData,
+          );
+      >>>>>>> REPLACE
+    patchStrategy: multi-search-replace
+snapshot:
+  src/types.ts: |-
+    import { z } from 'zod';
+    import { configSchema } from '@/config';
+
+    // Basic data types
+    export type OHLCV = {
+      readonly timestamp: number;
+      readonly open: number;
+      readonly high: number;
+      readonly low: number;
+      readonly close: number;
+      readonly volume: number;
+    };
+
+    // Enriched data with analysis
+    export type MarketSnapshot = {
+      readonly currentPrice: number;
+      readonly timestamp: number;
+      readonly volume24h: number; // Example indicator
+      readonly buySellPressure: number; // Example derived metric
+      // Future indicators like RSI, MACD would go here
+    };
+
+    // LLM interaction types
+    export type TradingSignal = 'BUY' | 'SELL' | 'HOLD';
+
+    export const LLMResponseSchema = z.object({
+      reasoning: z.string(),
+      signal: z.enum(['BUY', 'SELL', 'HOLD']),
+    });
+    export type LLMResponse = z.infer<typeof LLMResponseSchema>;
+
+    export type LLMProvider = (prompt: string) => Promise<LLMResponse>;
+
+    // Trading and account state
+    export type Position = {
+      readonly entryPrice: number;
+      readonly size: number; // in BTC
+      readonly type: 'LONG' | 'SHORT';
+      readonly entryTimestamp: number;
+    };
+
+    export type Trade = {
+      readonly entryTimestamp: number;
+      readonly exitTimestamp: number;
+      readonly entryPrice: number;
+      readonly exitPrice: number;
+      readonly size: number;
+      readonly pnl: number;
+      readonly pnlPercentage: number;
+    };
+
+    export type AccountState = {
+      readonly cash: number;
+      readonly btc: number;
+      readonly position: Position | null;
+      readonly trades: readonly Trade[];
+      readonly initialValue: number;
+    };
+
+    // Configuration
+    export type AppConfig = z.infer<typeof configSchema>;
+
+    // Core function types for dependency injection
+    export type DataFeeder = (path: string) => Promise<readonly OHLCV[]>;
+    export type AnalysisFn = (
+      currentData: OHLCV,
+      history: readonly OHLCV[]
+    ) => MarketSnapshot;
+    export type StrategyFn = (
+      account: AccountState,
+      signal: TradingSignal,
+      currentPrice: number,
+      currentTimestamp: number,
+    ) => AccountState;
+    export type ReportingFn = (finalState: AccountState) => void;
+  src/trading.ts: >-
+    import type { AccountState, Position, Trade, AppConfig, TradingSignal } from
+    '@/types';
+
+
+    const createTrade = (
+      position: Position,
+      exitPrice: number,
+      exitTimestamp: number,
+    ): Trade => {
+      const pnl = (exitPrice - position.entryPrice) * position.size;
+      const pnlPercentage = (pnl / (position.entryPrice * position.size)) * 100;
+
+      return Object.freeze({
+        entryTimestamp: position.entryTimestamp,
+        exitTimestamp,
+        entryPrice: position.entryPrice,
+        exitPrice,
+        size: position.size,
+        pnl,
+        pnlPercentage,
+      });
+    };
+
+
+    const executeBuy = (
+      account: AccountState,
+      price: number,
+      timestamp: number,
+      config: AppConfig
+    ): AccountState => {
+      if (account.position) return account; // Already in a position
+
+      const investment = account.cash * (config.RISK_MANAGEMENT.POSITION_SIZE_PERCENTAGE / 100);
+      if (investment <= 0) return account;
+
+      const size = investment / price;
+      
+      return Object.freeze({
+        ...account,
+        cash: account.cash - investment,
+        position: {
+          type: 'LONG',
+          entryPrice: price,
+          size,
+          entryTimestamp: timestamp,
+        },
+      });
+    };
+
+
+    const executeSell = (
+      account: AccountState,
+      price: number,
+      timestamp: number
+    ): AccountState => {
+      if (!account.position) return account;
+
+      const tradeValue = price * account.position.size;
+      const trade = createTrade(account.position, price, timestamp);
+
+      return Object.freeze({
+        ...account,
+        cash: account.cash + tradeValue,
+        position: null,
+        trades: [...account.trades, trade],
+      });
+    };
+
+
+    const updateOpenPositions = (
+      account: AccountState,
+      currentPrice: number,
+      currentTimestamp: number,
+      config: AppConfig
+    ): AccountState => {
+      if (!account.position) {
+        return account;
+      }
+
+      const { entryPrice } = account.position;
+      const { STOP_LOSS_PERCENTAGE, TAKE_PROFIT_PERCENTAGE } = config.RISK_MANAGEMENT;
+      
+      const stopLossPrice = entryPrice * (1 - STOP_LOSS_PERCENTAGE / 100);
+      const takeProfitPrice = entryPrice * (1 + TAKE_PROFIT_PERCENTAGE / 100);
+
+      let triggerPrice: number | null = null;
+      if (currentPrice <= stopLossPrice) {
+        console.log(`-- Stop-loss triggered at ${currentPrice.toFixed(2)} --`);
+        triggerPrice = stopLossPrice;
+      } else if (currentPrice >= takeProfitPrice) {
+        console.log(`-- Take-profit triggered at ${currentPrice.toFixed(2)} --`);
+        triggerPrice = takeProfitPrice;
+      }
+      
+      if (triggerPrice) {
+        // We pass currentTimestamp because that's when the check happens
+        return executeSell(account, triggerPrice, currentTimestamp);
+      }
+
+      return account;
+    };
+
+
+    // Higher-Order Function to create the strategy runner, injecting
+    dependencies like config
+
+    export const createStrategyRunner = (config: AppConfig) => {
+      return (
+        account: AccountState,
+        signal: TradingSignal,
+        currentPrice: number,
+        currentTimestamp: number,
+      ): AccountState => {
+        const accountAfterSLTP = updateOpenPositions(account, currentPrice, currentTimestamp, config);
+        
+        // If a position was closed by SL/TP, don't open a new one in the same cycle
+        if (accountAfterSLTP.position !== account.position) {
+          return accountAfterSLTP;
+        }
+
+        switch (signal) {
+          case 'BUY':
+            return executeBuy(accountAfterSLTP, currentPrice, currentTimestamp, config);
+          case 'SELL':
+            return executeSell(accountAfterSLTP, currentPrice, currentTimestamp);
+          case 'HOLD':
+          default:
+            return accountAfterSLTP;
+        }
+      };
+    };
+  src/main.ts: >-
+    import { config } from '@/config';
+
+    import { loadData } from '@/data';
+
+    import { createMarketSnapshot } from '@/analysis';
+
+    import { getTradingSignal } from '@/llm';
+
+    import { createStrategyRunner } from '@/trading';
+
+    import { generateReport } from '@/reporting';
+
+    import type { AccountState, Trade } from '@/types';
+
+
+    const closeFinalPosition = (accountState: AccountState, lastPrice: number,
+    lastTimestamp: number): AccountState => {
+        if (!accountState.position) {
+            return accountState;
+        }
+        
+        console.log('Closing open position at the end of the backtest...');
+        const { position } = accountState;
+        const finalTradeValue = lastPrice * position.size;
+        const finalTrade: Trade = {
+            entryTimestamp: position.entryTimestamp,
+            exitTimestamp: lastTimestamp,
+            entryPrice: position.entryPrice,
+            exitPrice: lastPrice,
+            size: position.size,
+            pnl: (lastPrice - position.entryPrice) * position.size,
+            pnlPercentage: ((lastPrice - position.entryPrice) / position.entryPrice) * 100,
+        };
+
+        return {
+            ...accountState,
+            cash: accountState.cash + finalTradeValue,
+            position: null,
+            trades: [...accountState.trades, Object.freeze(finalTrade)],
+        };
+    }
+
+
+
+    export const main = async () => {
+      console.log('Starting Scalper.ai backtest...');
+      console.log('Configuration:', config);
+
+      const historicalData = await loadData(config.DATA_FILE_PATH);
+      if (historicalData.length === 0) {
+        console.error('No data to process. Exiting.');
+        return;
+      }
+      
+      const runStrategy = createStrategyRunner(config);
+
+      let accountState: AccountState = {
+        cash: config.ACCOUNT.INITIAL_CASH,
+        btc: 0,
+        position: null,
+        trades: [],
+        initialValue: config.ACCOUNT.INITIAL_CASH,
+      };
+
+      // The main backtesting loop
+      for (let i = 0; i < historicalData.length; i++) {
+        const currentData = historicalData[i];
+        const history = historicalData.slice(0, i);
+        
+        // 1. Analyze market
+        const marketSnapshot = createMarketSnapshot(currentData, history);
+
+        // 2. Get signal from LLM (only if not in a position already)
+        // In a simple model, we only decide to enter. Exits are handled by SL/TP.
+        const signal = accountState.position 
+          ? 'HOLD' 
+          : await getTradingSignal(marketSnapshot, config);
+
+        if (i % 10 === 0) { // Log progress periodically
+            console.log(`[${new Date(currentData.timestamp * 1000).toISOString()}] Price: ${marketSnapshot.currentPrice.toFixed(2)}, Signal: ${signal}, Cash: ${accountState.cash.toFixed(2)}`);
+        }
+
+        // 3. Execute strategy
+        accountState = runStrategy(
+          accountState,
+          signal,
+          marketSnapshot.currentPrice,
+          marketSnapshot.timestamp,
+        );
+      }
+
+      // 4. Finalize and report
+      accountState = closeFinalPosition(
+          accountState,
+          historicalData[historicalData.length - 1].close,
+          historicalData[historicalData.length - 1].timestamp
+      );
+
+      generateReport(accountState);
+    };
+approved: true

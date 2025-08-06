@@ -1,0 +1,744 @@
+uuid: a30d52f6-3d23-4b68-8094-1a938c83e206
+projectId: scalper-ai
+createdAt: '2025-08-06T02:58:12.868Z'
+linesAdded: 535
+linesRemoved: 0
+gitCommitMsg: 'feat: Implement initial backtesting framework structure'
+promptSummary: >-
+  I need to implement the backtesting framework as described in the docs/plan.md
+  file. The implementation should be purely functional (no classes), use
+  immutable data structures, and leverage higher-order functions. The core
+  components include a data feeder, analysis engine, LLM interaction module,
+  strategy engine, PnL tracker, and a configuration manager. The tech stack is
+  Bun and TypeScript.
+reasoning:
+  - >-
+    Here is the implementation of the backtesting framework based on your plan.
+    I've focused on creating a modular, functional, and extensible structure as
+    requested.
+  - '### 1. Update `package.json` with dependencies'
+  - >-
+    I'll add `zod` for configuration validation and `chalk` for colorful
+    reporting to your `package.json`.
+  - '### 2. Configure TypeScript for module aliases'
+  - >-
+    To make imports cleaner (e.g., `import ... from '@/config'`), I'm adding
+    path alias support to your `tsconfig.json`.
+  - '### 3. Create Sample Data'
+  - >-
+    I'm creating a sample CSV file with historical Bitcoin data as a starting
+    point for the data feeder.
+  - '### 4. Set up the Project Structure and Core Types'
+  - >-
+    I'm establishing the foundational files and types that will be used across
+    the application.
+  - '### 5. Implement Core Modules'
+  - >-
+    Now, I'll create the individual modules for configuration, data handling,
+    market analysis, LLM interaction, trading logic, and reporting.
+  - '### 6. Create the Main Application Logic'
+  - >-
+    Finally, `src/main.ts` orchestrates the entire backtest, wiring all the
+    modules together.
+operations:
+  - type: write
+    path: package.json
+    content: |-
+      <<<<<<< SEARCH
+        "private": true,
+        "devDependencies": {
+      =======
+        "private": true,
+        "dependencies": {
+          "chalk": "^5.3.0",
+          "zod": "^3.23.8"
+        },
+        "devDependencies": {
+      >>>>>>> REPLACE
+    patchStrategy: multi-search-replace
+  - type: write
+    path: tsconfig.json
+    content: |-
+      --- tsconfig.json
+      +++ tsconfig.json
+      @@ -12,6 +12,12 @@
+           "verbatimModuleSyntax": true,
+           "noEmit": true,
+       
+      +    // Path aliases
+      +    "baseUrl": ".",
+      +    "paths": {
+      +      "@/*": ["src/*"]
+      +    },
+      +
+           // Best practices
+           "strict": true,
+           "skipLibCheck": true,
+    patchStrategy: new-unified
+  - type: write
+    path: data/btc_1h_sample.csv
+    content: |-
+      timestamp,open,high,low,close,volume
+      1672531200,16500,16600,16450,16550,1000
+      1672534800,16550,16700,16520,16680,1200
+      1672538400,16680,16750,16650,16720,800
+      1672542000,16720,16730,16500,16520,1500
+      1672545600,16520,16600,16510,16580,950
+      1672549200,16580,16800,16570,16790,2000
+      1672552800,16790,16810,16750,16760,1100
+      1672556400,16760,16780,16600,16620,1300
+      1672560000,16620,16650,16580,16630,700
+      1672563600,16630,16700,16610,16690,1050
+    patchStrategy: replace
+  - type: write
+    path: index.ts
+    content: |-
+      import { main } from './src/main';
+
+      await main().catch(err => {
+        console.error("An unexpected error occurred:", err);
+        process.exit(1);
+      });
+    patchStrategy: replace
+  - type: write
+    path: src/types.ts
+    content: |-
+      import { z } from 'zod';
+      import { configSchema } from '@/config';
+
+      // Basic data types
+      export type OHLCV = {
+        readonly timestamp: number;
+        readonly open: number;
+        readonly high: number;
+        readonly low: number;
+        readonly close: number;
+        readonly volume: number;
+      };
+
+      // Enriched data with analysis
+      export type MarketSnapshot = {
+        readonly currentPrice: number;
+        readonly timestamp: number;
+        readonly volume24h: number; // Example indicator
+        readonly buySellPressure: number; // Example derived metric
+        // Future indicators like RSI, MACD would go here
+      };
+
+      // LLM interaction types
+      export type TradingSignal = 'BUY' | 'SELL' | 'HOLD';
+
+      export const LLMResponseSchema = z.object({
+        reasoning: z.string(),
+        signal: z.enum(['BUY', 'SELL', 'HOLD']),
+      });
+      export type LLMResponse = z.infer<typeof LLMResponseSchema>;
+
+      export type LLMProvider = (prompt: string) => Promise<LLMResponse>;
+
+      // Trading and account state
+      export type Position = {
+        readonly entryPrice: number;
+        readonly size: number; // in BTC
+        readonly type: 'LONG' | 'SHORT';
+        readonly entryTimestamp: number;
+      };
+
+      export type Trade = {
+        readonly entryTimestamp: number;
+        readonly exitTimestamp: number;
+        readonly entryPrice: number;
+        readonly exitPrice: number;
+        readonly size: number;
+        readonly pnl: number;
+        readonly pnlPercentage: number;
+      };
+
+      export type AccountState = {
+        readonly cash: number;
+        readonly btc: number;
+        readonly position: Position | null;
+        readonly trades: readonly Trade[];
+        readonly initialValue: number;
+      };
+
+      // Configuration
+      export type AppConfig = z.infer<typeof configSchema>;
+
+      // Core function types for dependency injection
+      export type DataFeeder = (path: string) => Promise<readonly OHLCV[]>;
+      export type AnalysisFn = (
+        currentData: OHLCV,
+        history: readonly OHLCV[]
+      ) => MarketSnapshot;
+      export type StrategyFn = (
+        account: AccountState,
+        signal: TradingSignal,
+        currentPrice: number,
+        currentTimestamp: number,
+      ) => AccountState;
+      export type ReportingFn = (finalState: AccountState) => void;
+    patchStrategy: replace
+  - type: write
+    path: src/config.ts
+    content: >-
+      import { z } from 'zod';
+
+      import path from 'path';
+
+
+      export const configSchema = z.object({
+        DATA_FILE_PATH: z.string().default(path.join(process.cwd(), 'data', 'btc_1h_sample.csv')),
+        LLM_PROVIDER: z.enum(['MOCK', 'GEMINI', 'OPENAI']).default('MOCK'),
+        PROMPT_TEMPLATE: z.string().default(`
+      Given the following market data:
+
+      - Current Price: {currentPrice}
+
+      - 24h Volume: {volume24h}
+
+      - Buy/Sell Pressure Ratio: {buySellPressure}
+
+
+      Based on this data, should I BUY, SELL, or HOLD my position in BTC?
+
+      Provide your response as a JSON object with 'reasoning' and 'signal'
+      fields.
+
+      Example: {"reasoning": "The market shows strong upward momentum.",
+      "signal": "BUY"}
+
+      `),
+        RISK_MANAGEMENT: z.object({
+          STOP_LOSS_PERCENTAGE: z.number().min(0).max(100).default(2.0),
+          TAKE_PROFIT_PERCENTAGE: z.number().min(0).max(100).default(4.0),
+          POSITION_SIZE_PERCENTAGE: z.number().min(0).max(100).default(50.0), // % of cash to use per trade
+        }),
+        ACCOUNT: z.object({
+          INITIAL_CASH: z.number().positive().default(10000),
+        }),
+      });
+
+
+      // Parse from environment variables, but use defaults if not set.
+
+      // This allows for easy overrides via `DATA_FILE_PATH=... bun run
+      index.ts`
+
+      export const config = configSchema.parse(process.env);
+    patchStrategy: replace
+  - type: write
+    path: src/data.ts
+    content: |-
+      import type { OHLCV, DataFeeder } from '@/types';
+
+      const parseCSV = (csv: string): readonly OHLCV[] => {
+        const lines = csv.trim().split('\n');
+        const headers = lines[0].split(',');
+
+        const indices = {
+          timestamp: headers.indexOf('timestamp'),
+          open: headers.indexOf('open'),
+          high: headers.indexOf('high'),
+          low: headers.indexOf('low'),
+          close: headers.indexOf('close'),
+          volume: headers.indexOf('volume'),
+        };
+
+        if (Object.values(indices).some(i => i === -1)) {
+          throw new Error('CSV file is missing required headers (timestamp, open, high, low, close, volume)');
+        }
+
+        return lines.slice(1).map(line => {
+          const values = line.split(',');
+          return Object.freeze({
+            timestamp: parseInt(values[indices.timestamp], 10),
+            open: parseFloat(values[indices.open]),
+            high: parseFloat(values[indices.high]),
+            low: parseFloat(values[indices.low]),
+            close: parseFloat(values[indices.close]),
+            volume: parseFloat(values[indices.volume]),
+          });
+        });
+      };
+
+
+      export const loadData: DataFeeder = async (filePath) => {
+        try {
+          const file = Bun.file(filePath);
+          const fileContent = await file.text();
+          const data = parseCSV(fileContent);
+          console.log(`Loaded ${data.length} data points from ${filePath}`);
+          return data;
+        } catch (error) {
+          console.error(`Failed to load data from ${filePath}:`, error);
+          throw error;
+        }
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/analysis.ts
+    content: >-
+      import type { OHLCV, MarketSnapshot, AnalysisFn } from '@/types';
+
+
+      // Simple buy/sell pressure estimation from candle body and volume
+
+      const calculateBuySellPressure = (data: OHLCV): number => {
+        const bodySize = data.close - data.open;
+        const priceRange = data.high - data.low;
+
+        if (priceRange === 0) return 0.5; // Neutral if no price movement
+
+        // Normalize body size by the total range to get a value between -1 and 1
+        const pressure = bodySize / priceRange;
+        return (pressure + 1) / 2; // Scale to 0-1 range
+      };
+
+
+      const calculate24hVolume = (currentData: OHLCV, history: readonly
+      OHLCV[]): number => {
+          // Assuming 1h data, so 24 periods
+          const relevantHistory = history.slice(-23); // Last 23 + current one
+          const totalVolume = relevantHistory.reduce((sum, item) => sum + item.volume, currentData.volume);
+          return totalVolume;
+      }
+
+
+      export const createMarketSnapshot: AnalysisFn = (
+        currentData: OHLCV,
+        history: readonly OHLCV[]
+      ): MarketSnapshot => {
+        return Object.freeze({
+          currentPrice: currentData.close,
+          timestamp: currentData.timestamp,
+          volume24h: calculate24hVolume(currentData, history),
+          buySellPressure: calculateBuySellPressure(currentData),
+        });
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/llm.ts
+    content: |-
+      import type {
+        LLMProvider,
+        LLMResponse,
+        MarketSnapshot,
+        AppConfig,
+        TradingSignal
+      } from '@/types';
+      import { LLMResponseSchema } from '@/types';
+
+      // Mock provider that returns random signals for testing
+      const createMockLLMProvider = (): LLMProvider => {
+        return async (prompt: string): Promise<LLMResponse> => {
+          // Simulate network delay
+          await new Promise(resolve => setTimeout(resolve, 50));
+
+          const signals = ['BUY', 'SELL', 'HOLD'] as const;
+          const randomSignal = signals[Math.floor(Math.random() * signals.length)];
+          
+          // console.log(`LLM Mock: Responding with ${randomSignal}.`);
+
+          return {
+            reasoning: `This is a mock response. The signal is randomly chosen as ${randomSignal}.`,
+            signal: randomSignal,
+          };
+        };
+      };
+
+      const getLLMProvider = (config: AppConfig): LLMProvider => {
+        switch (config.LLM_PROVIDER) {
+          case 'MOCK':
+            console.log('Using MOCK LLM Provider.');
+            return createMockLLMProvider();
+          case 'GEMINI':
+            // Placeholder for future Gemini implementation
+            throw new Error('GEMINI provider is not yet implemented.');
+          case 'OPENAI':
+            // Placeholder for future OpenAI implementation
+            throw new Error('OPENAI provider is not yet implemented.');
+          default:
+            throw new Error(`Unknown LLM provider: ${config.LLM_PROVIDER}`);
+        }
+      };
+
+      const createPrompt = (
+        snapshot: MarketSnapshot,
+        template: string
+      ): string => {
+        return template
+          .replace('{currentPrice}', snapshot.currentPrice.toFixed(2))
+          .replace('{volume24h}', snapshot.volume24h.toFixed(2))
+          .replace('{buySellPressure}', snapshot.buySellPressure.toFixed(4));
+      };
+
+      export const getTradingSignal = async (
+        snapshot: MarketSnapshot,
+        config: AppConfig
+      ): Promise<TradingSignal> => {
+        const provider = getLLMProvider(config);
+        const prompt = createPrompt(snapshot, config.PROMPT_TEMPLATE);
+        
+        // A real implementation would have more robust error handling and retries
+        const response = await provider(prompt);
+        
+        const parsed = LLMResponseSchema.safeParse(response);
+        if (!parsed.success) {
+          console.error('LLM response validation failed:', parsed.error);
+          // Default to HOLD on invalid response
+          return 'HOLD';
+        }
+        
+        return parsed.data.signal;
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/trading.ts
+    content: >-
+      import type { AccountState, Position, Trade, AppConfig, TradingSignal }
+      from '@/types';
+
+
+      const createTrade = (
+        position: Position,
+        exitPrice: number,
+        exitTimestamp: number,
+      ): Trade => {
+        const pnl = (exitPrice - position.entryPrice) * position.size;
+        const pnlPercentage = (pnl / (position.entryPrice * position.size)) * 100;
+
+        return Object.freeze({
+          entryTimestamp: position.entryTimestamp,
+          exitTimestamp,
+          entryPrice: position.entryPrice,
+          exitPrice,
+          size: position.size,
+          pnl,
+          pnlPercentage,
+        });
+      };
+
+
+      const executeBuy = (
+        account: AccountState,
+        price: number,
+        timestamp: number,
+        config: AppConfig
+      ): AccountState => {
+        if (account.position) return account; // Already in a position
+
+        const investment = account.cash * (config.RISK_MANAGEMENT.POSITION_SIZE_PERCENTAGE / 100);
+        if (investment <= 0) return account;
+
+        const size = investment / price;
+        
+        return Object.freeze({
+          ...account,
+          cash: account.cash - investment,
+          position: {
+            type: 'LONG',
+            entryPrice: price,
+            size,
+            entryTimestamp: timestamp,
+          },
+        });
+      };
+
+
+      const executeSell = (
+        account: AccountState,
+        price: number,
+        timestamp: number
+      ): AccountState => {
+        if (!account.position) return account;
+
+        const tradeValue = price * account.position.size;
+        const trade = createTrade(account.position, price, timestamp);
+
+        return Object.freeze({
+          ...account,
+          cash: account.cash + tradeValue,
+          position: null,
+          trades: [...account.trades, trade],
+        });
+      };
+
+
+      const updateOpenPositions = (
+        account: AccountState,
+        currentPrice: number,
+        currentTimestamp: number,
+        config: AppConfig
+      ): AccountState => {
+        if (!account.position) {
+          return account;
+        }
+
+        const { entryPrice } = account.position;
+        const { STOP_LOSS_PERCENTAGE, TAKE_PROFIT_PERCENTAGE } = config.RISK_MANAGEMENT;
+        
+        const stopLossPrice = entryPrice * (1 - STOP_LOSS_PERCENTAGE / 100);
+        const takeProfitPrice = entryPrice * (1 + TAKE_PROFIT_PERCENTAGE / 100);
+
+        let triggerPrice: number | null = null;
+        if (currentPrice <= stopLossPrice) {
+          console.log(`-- Stop-loss triggered at ${currentPrice.toFixed(2)} --`);
+          triggerPrice = stopLossPrice;
+        } else if (currentPrice >= takeProfitPrice) {
+          console.log(`-- Take-profit triggered at ${currentPrice.toFixed(2)} --`);
+          triggerPrice = takeProfitPrice;
+        }
+        
+        if (triggerPrice) {
+          // We pass currentTimestamp because that's when the check happens
+          return executeSell(account, triggerPrice, currentTimestamp);
+        }
+
+        return account;
+      };
+
+
+      // Higher-Order Function to create the strategy runner, injecting
+      dependencies like config
+
+      export const createStrategyRunner = (config: AppConfig) => {
+        return (
+          account: AccountState,
+          signal: TradingSignal,
+          currentPrice: number,
+          currentTimestamp: number,
+        ): AccountState => {
+          const accountAfterSLTP = updateOpenPositions(account, currentPrice, currentTimestamp, config);
+          
+          // If a position was closed by SL/TP, don't open a new one in the same cycle
+          if (accountAfterSLTP.position !== account.position) {
+            return accountAfterSLTP;
+          }
+
+          switch (signal) {
+            case 'BUY':
+              return executeBuy(accountAfterSLTP, currentPrice, currentTimestamp, config);
+            case 'SELL':
+              return executeSell(accountAfterSLTP, currentPrice, currentTimestamp);
+            case 'HOLD':
+            default:
+              return accountAfterSLTP;
+          }
+        };
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/reporting.ts
+    content: >-
+      import chalk from 'chalk';
+
+      import type { AccountState, ReportingFn, Trade } from '@/types';
+
+
+      const formatCurrency = (value: number) => {
+          return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
+      };
+
+
+      const formatPercentage = (value: number) => {
+          return `${value.toFixed(2)}%`;
+      };
+
+
+      export const generateReport: ReportingFn = (finalState: AccountState) => {
+          const { trades, initialValue } = finalState;
+          
+          // Final value is cash on hand. If a position was open, it should be closed before calling reporting.
+          const finalValue = finalState.cash;
+          const totalPnl = finalValue - initialValue;
+          const totalPnlPercentage = (totalPnl / initialValue) * 100;
+
+          const wins = trades.filter(t => t.pnl > 0);
+          const losses = trades.filter(t => t.pnl <= 0);
+          const winRate = trades.length > 0 ? (wins.length / trades.length) * 100 : 0;
+
+          const totalPnlColor = totalPnl > 0 ? chalk.green : chalk.red;
+
+          console.log(chalk.bold.cyan('\n--- Backtest Summary ---'));
+          console.log(`
+      Initial Account Value: ${chalk.yellow(formatCurrency(initialValue))}
+
+      Final Account Value:   ${chalk.yellow(formatCurrency(finalValue))}
+
+      --------------------------
+
+      Total PnL:             ${totalPnlColor(formatCurrency(totalPnl))}
+      (${totalPnlColor(formatPercentage(totalPnlPercentage))})
+
+      Total Trades:          ${chalk.white(trades.length)}
+
+      Win Rate:              ${chalk.white(formatPercentage(winRate))}
+        - Wins:              ${chalk.green(wins.length)}
+        - Losses:            ${chalk.red(losses.length)}
+          `);
+          
+          if (finalState.position) {
+              console.log(chalk.yellow(`Warning: Report generated with an open position. PnL may be inaccurate.`));
+          }
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/main.ts
+    content: >-
+      import { config } from '@/config';
+
+      import { loadData } from '@/data';
+
+      import { createMarketSnapshot } from '@/analysis';
+
+      import { getTradingSignal } from '@/llm';
+
+      import { createStrategyRunner } from '@/trading';
+
+      import { generateReport } from '@/reporting';
+
+      import type { AccountState, Trade } from '@/types';
+
+
+      const closeFinalPosition = (accountState: AccountState, lastPrice: number,
+      lastTimestamp: number): AccountState => {
+          if (!accountState.position) {
+              return accountState;
+          }
+          
+          console.log('Closing open position at the end of the backtest...');
+          const { position } = accountState;
+          const finalTradeValue = lastPrice * position.size;
+          const finalTrade: Trade = {
+              entryTimestamp: position.entryTimestamp,
+              exitTimestamp: lastTimestamp,
+              entryPrice: position.entryPrice,
+              exitPrice: lastPrice,
+              size: position.size,
+              pnl: (lastPrice - position.entryPrice) * position.size,
+              pnlPercentage: ((lastPrice - position.entryPrice) / position.entryPrice) * 100,
+          };
+
+          return {
+              ...accountState,
+              cash: accountState.cash + finalTradeValue,
+              position: null,
+              trades: [...accountState.trades, Object.freeze(finalTrade)],
+          };
+      }
+
+
+
+      export const main = async () => {
+        console.log('Starting Scalper.ai backtest...');
+        console.log('Configuration:', config);
+
+        const historicalData = await loadData(config.DATA_FILE_PATH);
+        if (historicalData.length === 0) {
+          console.error('No data to process. Exiting.');
+          return;
+        }
+        
+        const runStrategy = createStrategyRunner(config);
+
+        let accountState: AccountState = {
+          cash: config.ACCOUNT.INITIAL_CASH,
+          btc: 0,
+          position: null,
+          trades: [],
+          initialValue: config.ACCOUNT.INITIAL_CASH,
+        };
+
+        // The main backtesting loop
+        for (let i = 0; i < historicalData.length; i++) {
+          const currentData = historicalData[i];
+          const history = historicalData.slice(0, i);
+          
+          // 1. Analyze market
+          const marketSnapshot = createMarketSnapshot(currentData, history);
+
+          // 2. Get signal from LLM (only if not in a position already)
+          // In a simple model, we only decide to enter. Exits are handled by SL/TP.
+          const signal = accountState.position 
+            ? 'HOLD' 
+            : await getTradingSignal(marketSnapshot, config);
+
+          if (i % 10 === 0) { // Log progress periodically
+              console.log(`[${new Date(currentData.timestamp * 1000).toISOString()}] Price: ${marketSnapshot.currentPrice.toFixed(2)}, Signal: ${signal}, Cash: ${accountState.cash.toFixed(2)}`);
+          }
+
+          // 3. Execute strategy
+          accountState = runStrategy(
+            accountState,
+            signal,
+            marketSnapshot.currentPrice,
+            marketSnapshot.timestamp,
+          );
+        }
+
+        // 4. Finalize and report
+        accountState = closeFinalPosition(
+            accountState,
+            historicalData[historicalData.length - 1].close,
+            historicalData[historicalData.length - 1].timestamp
+        );
+
+        generateReport(accountState);
+      };
+    patchStrategy: replace
+snapshot:
+  data/btc_1h_sample.csv: null
+  index.ts: null
+  src/types.ts: null
+  src/config.ts: null
+  src/data.ts: null
+  src/analysis.ts: null
+  src/llm.ts: null
+  src/trading.ts: null
+  src/reporting.ts: null
+  src/main.ts: null
+  package.json: |
+    {
+      "name": "scalper-ai",
+      "module": "index.ts",
+      "type": "module",
+      "private": true,
+      "devDependencies": {
+        "@types/bun": "latest"
+      },
+      "peerDependencies": {
+        "typescript": "^5"
+      }
+    }
+  tsconfig.json: |
+    {
+      "compilerOptions": {
+        // Environment setup & latest features
+        "lib": ["ESNext"],
+        "target": "ESNext",
+        "module": "Preserve",
+        "moduleDetection": "force",
+        "jsx": "react-jsx",
+        "allowJs": true,
+
+        // Bundler mode
+        "moduleResolution": "bundler",
+        "allowImportingTsExtensions": true,
+        "verbatimModuleSyntax": true,
+        "noEmit": true,
+
+        // Best practices
+        "strict": true,
+        "skipLibCheck": true,
+        "noFallthroughCasesInSwitch": true,
+        "noUncheckedIndexedAccess": true,
+        "noImplicitOverride": true,
+
+        // Some stricter flags (disabled by default)
+        "noUnusedLocals": false,
+        "noUnusedParameters": false,
+        "noPropertyAccessFromIndexSignature": false
+      }
+    }
+approved: true

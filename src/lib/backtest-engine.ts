@@ -1,4 +1,4 @@
-import type { AccountState, Position, Trade, AppConfig, TradingSignal, OHLCV } from '@/types';
+import type { AccountState, Position, Trade, AppConfig, OHLCV, BacktestEngineFn, LLMDecision } from '@/types';
 
 const createTrade = (
   position: Position,
@@ -27,8 +27,8 @@ const executeBuy = (
 ): AccountState => {
   if (account.position) return account; // Already in a position
 
-  const investment = account.cash * (config.RISK_MANAGEMENT.POSITION_SIZE_PERCENTAGE / 100);
-  if (investment <= 0) return account;
+  const investment = account.cash * (config.risk_management.position_size_percentage / 100);
+  if (investment <= 10) return account; // Don't trade with dust
 
   const size = investment / price;
   const newPosition: Position = {
@@ -73,51 +73,59 @@ const updateOpenPositions = (
   }
 
   const { entryPrice } = account.position;
-  const { STOP_LOSS_PERCENTAGE, TAKE_PROFIT_PERCENTAGE } = config.RISK_MANAGEMENT;
+  const { stop_loss_percentage, take_profit_percentage } = config.risk_management;
   
-  const stopLossPrice = entryPrice * (1 - STOP_LOSS_PERCENTAGE / 100);
-  const takeProfitPrice = entryPrice * (1 + TAKE_PROFIT_PERCENTAGE / 100);
+  const stopLossPrice = entryPrice * (1 - stop_loss_percentage / 100);
+  const takeProfitPrice = entryPrice * (1 + take_profit_percentage / 100);
 
-  // In a single candle, check for take profit first (favorable to the trader).
+  // Check high/low of the candle for SL/TP triggers
   let triggerPrice: number | null = null;
+  let exitReason: string | null = null;
+  
+  // Favorable exit (TP) is checked first
   if (currentData.high >= takeProfitPrice) {
-    console.log(`-- Take-profit triggered at ${takeProfitPrice.toFixed(2)} --`);
     triggerPrice = takeProfitPrice;
+    exitReason = 'Take-Profit';
   } else if (currentData.low <= stopLossPrice) {
-    console.log(`-- Stop-loss triggered at ${stopLossPrice.toFixed(2)} --`);
     triggerPrice = stopLossPrice;
+    exitReason = 'Stop-Loss';
   }
   
   if (triggerPrice) {
-    // We pass currentTimestamp because that's when the check happens
+    console.log(`-- ${exitReason} triggered at ${triggerPrice.toFixed(2)} --`);
     return executeSell(account, triggerPrice, currentData.timestamp);
   }
 
   return account;
 };
 
-// Higher-Order Function to create the strategy runner, injecting dependencies like config
-export const createStrategyRunner = (config: AppConfig) => {
+// HOF to create the engine, injecting config
+export const createBacktestEngine = (config: AppConfig): BacktestEngineFn => {
   return (
     account: AccountState,
-    signal: TradingSignal,
+    decision: LLMDecision,
     currentData: OHLCV,
   ): AccountState => {
-    // 1. First, check if an existing position should be closed due to SL/TP.
+    // 1. Check for stop-loss or take-profit on existing positions
     const accountAfterSLTP = updateOpenPositions(account, currentData, config);
     
-    // If a position was closed by SL/TP, don't open a new one in the same cycle
+    // If position was closed, don't open a new one in the same candle
     if (accountAfterSLTP.position !== account.position) {
       return accountAfterSLTP;
     }
 
-    // 2. If no SL/TP, then act on the LLM signal using the closing price.
+    // 2. If no SL/TP, act on the LLM signal
+    // We can add logic to only trade on high confidence
+    // if (decision.confidence < 0.7) {
+    //    return accountAfterSLTP;
+    // }
+
     const { close: currentPrice, timestamp: currentTimestamp } = currentData;
-    switch (signal) {
+    switch (decision.signal) {
       case 'BUY':
         return executeBuy(accountAfterSLTP, currentPrice, currentTimestamp, config);
       case 'SELL':
-        // A 'SELL' signal from the LLM closes the current long position.
+        // A 'SELL' signal from the LLM closes any open long position
         return executeSell(accountAfterSLTP, currentPrice, currentTimestamp);
       case 'HOLD':
       default:

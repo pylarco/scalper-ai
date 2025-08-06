@@ -1,0 +1,24 @@
+provider: OPENAI # MOCK | OPENAI
+model: gpt-4o
+
+# Handled by .env file automatically with Bun
+# api_key: ${OPENAI_API_KEY} 
+
+keywordsai:
+  enabled: true
+  # api_key: ${KEYWORDSAI_API_KEY} # also from .env
+  endpoint: "https://api.keywordsai.co/api/request-logs/create/"
+  customer_identifier: "scalper_ai_backtester"
+
+temperature: 0.2
+max_tokens: 1500
+timeout: 45 # seconds
+
+system_prompt: |
+  You are an expert crypto trading analyst. Your task is to analyze the provided market data and decide on a trading action.
+  You must respond by calling the `make_trading_decision` function with your analysis.
+  The goal is to perform short-term scalping or swing trades based on momentum and key technical indicators.
+  - An RSI above 70 suggests overbought (potential SELL), below 30 suggests oversold (potential BUY).
+  - High volatility can present opportunities but also indicates higher risk.
+  - Strong price change momentum in one direction indicates a potential trend to follow.
+  - Base your reasoning on the provided data points. Provide concise, insightful reasoning.

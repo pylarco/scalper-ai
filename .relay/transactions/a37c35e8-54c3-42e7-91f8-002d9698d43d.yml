@@ -1,0 +1,465 @@
+uuid: a37c35e8-54c3-42e7-91f8-002d9698d43d
+projectId: scalper-ai
+createdAt: '2025-08-06T03:35:27.722Z'
+linesAdded: 2
+linesRemoved: 4
+gitCommitMsg: 'fix: resolve TS errors and dependency issues'
+promptSummary: >-
+  User is reporting multiple TypeScript errors and a `bun install` failure. The
+  errors include module not found, implicit any types, and type mismatches. The
+  user wants me to fix these issues.
+reasoning:
+  - >-
+    Hello there! I'm anton, an expert AI programmer. I've analyzed your request
+    and identified several TypeScript errors and a dependency issue that's
+    causing `bun install` to fail. Here's a step-by-step plan to get your
+    project running smoothly.
+  - '### 1. Fix `bun install` failure'
+  - >-
+    The `bun install` command is failing because the `@types/simple-statistics`
+    package doesn't seem to exist or is unavailable. The good news is that the
+    `simple-statistics` library now includes its own type definitions, so we
+    don't need the separate `@types` package. Removing it from your
+    `package.json` will allow the installation to complete successfully. This
+    should also resolve the "Cannot find module" errors for `simple-statistics`,
+    `openai`, and `yaml`.
+  - '### 2. Correct Type Inference in Mock LLM'
+  - >-
+    Your `tsconfig.json` has `noUncheckedIndexedAccess` enabled, which is great
+    for catching potential bugs! However, it causes TypeScript to infer that
+    `signals[index]` could be `undefined`. This `undefined` type propagates up,
+    causing a type mismatch for `LLMDecision` and the `decision` variable in
+    `run_backtest.ts`.
+  - >-
+    I'll add a non-null assertion (`!`) to `randomSignal`'s assignment. This is
+    safe because the logic guarantees a valid index will always be accessed.
+  - '### 3. Type the Error Handler in `run_backtest.ts`'
+  - >-
+    To resolve the "implicitly has an 'any' type" error and follow best
+    practices, I'll add an explicit `unknown` type to the `catch` block's error
+    parameter.
+  - '### 4. Remove Superfluous File'
+  - >-
+    As requested, I will delete the stray `src/reporting.ts` file. The main
+    reporting logic correctly resides in `src/lib/reporting.ts`.
+  - >-
+    These changes should resolve all the reported errors and get your backtester
+    up and running. The errors related to `index.ts` seem to stem from a local
+    file not provided, but the fix in `run_backtest.ts` should show you how to
+    handle similar `catch` block errors.
+operations:
+  - type: write
+    path: package.json
+    content: |-
+      --- package.json
+      +++ package.json
+      @@ -14,8 +14,7 @@
+         },
+         "devDependencies": {
+           "@types/bun": "latest",
+      -    "@types/simple-statistics": "^7.8.6"
+         },
+         "peerDependencies": {
+           "typescript": "^5.0.0"
+    patchStrategy: new-unified
+  - type: write
+    path: src/lib/llm.ts
+    content: >-
+      --- src/lib/llm.ts
+
+      +++ src/lib/llm.ts
+
+      @@ -115,8 +115,8 @@
+       const createMockLLM = async (): Promise<LLMDecision> => {
+           await new Promise(resolve => setTimeout(resolve, 20)); // Simulate delay
+           const signals = ['BUY', 'SELL', 'HOLD'] as const;
+      -    const randomSignal = signals[Math.floor(Math.random() *
+      signals.length)];
+
+      +    const randomSignal = signals[Math.floor(Math.random() *
+      signals.length)]!;
+           return {
+               signal: randomSignal,
+               reasoning: `Mock response: Signal is ${randomSignal}.`,
+    patchStrategy: new-unified
+  - type: write
+    path: run_backtest.ts
+    content: |-
+      --- run_backtest.ts
+      +++ run_backtest.ts
+      @@ -95,7 +95,7 @@
+         console.log(chalk.bold.inverse(' --- Backtest Complete --- '));
+       };
+       
+      -main().catch(err => {
+      +main().catch((err: unknown) => {
+           console.error("An unexpected error occurred:", err);
+           process.exit(1);
+       });
+    patchStrategy: new-unified
+  - type: delete
+    path: src/reporting.ts
+snapshot:
+  package.json: |
+    {
+      "name": "scalper-ai",
+      "module": "run_backtest.ts",
+      "type": "module",
+      "private": true,
+      "scripts": {
+        "start": "bun run run_backtest.ts"
+      },
+      "dependencies": {
+        "chalk": "^5.3.0",
+        "openai": "^4.52.0",
+        "simple-statistics": "^7.8.3",
+        "yaml": "^2.4.5",
+        "zod": "^3.23.8"
+      },
+      "devDependencies": {
+        "@types/bun": "latest",
+        "@types/simple-statistics": "^7.8.6"
+      },
+      "peerDependencies": {
+        "typescript": "^5.0.0"
+      }
+    }
+  src/lib/llm.ts: >-
+    import OpenAI from 'openai';
+
+    import type { AppConfig, LLMDecision, MarketSnapshot, StrategyFn } from
+    '@/types';
+
+    import { LLMDecisionSchema } from '@/types';
+
+
+    let openai: OpenAI | null = null;
+
+
+    const getOpenAIClient = (apiKey: string): OpenAI => {
+        if (!openai) {
+            openai = new OpenAI({ apiKey });
+        }
+        return openai;
+    };
+
+
+    // --- KeywordsAI Logging ---
+
+    const logToKeywordsAI = async (
+      config: AppConfig,
+      model: string,
+      promptMessages: any[],
+      completionMessage: any,
+      usage: any,
+      latency: number
+    ) => {
+        if (!config.keywordsai.enabled || !config.keywordsai.api_key) {
+            return;
+        }
+
+        const payload = {
+            model,
+            prompt_messages: promptMessages,
+            completion_message: completionMessage,
+            customer_params: {
+                customer_identifier: config.keywordsai.customer_identifier,
+                name: "ScalperAI Backtest Decision"
+            },
+            prompt_tokens: usage?.prompt_tokens ?? 0,
+            completion_tokens: usage?.completion_tokens ?? 0,
+            latency,
+            timestamp: new Date().toISOString(),
+            metadata: { component: "llm_strategy", purpose: "backtest_analysis" },
+            status_code: 200,
+            type: "tool_code",
+        };
+
+        try {
+            await fetch(config.keywordsai.endpoint, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${config.keywordsai.api_key}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload),
+            });
+        } catch (error) {
+            console.warn('⚠️  Could not log to KeywordsAI:', error);
+        }
+    };
+
+
+    // --- Prompt & Tool Definition ---
+
+    const createPromptText = (snapshot: MarketSnapshot): string => {
+      const momentumStrings = snapshot.momentum
+        .map(m => `- ${m.period}-period change: ${m.change.toFixed(2)}%`)
+        .join('\n');
+
+      return `
+    Market Analysis Request:
+
+    Please analyze the following market data for BTC/USD and make a trading
+    decision.
+
+
+    Current State:
+
+    - Timestamp: ${new Date(snapshot.timestamp * 1000).toISOString()}
+
+    - Price: ${snapshot.currentPrice.toFixed(2)} USD
+
+
+    Key Indicators:
+
+    - 14-period RSI: ${snapshot.rsi.toFixed(2)}
+
+    - 20-period ATR (Volatility): ${snapshot.atr.toFixed(4)}
+
+    - 24h Volume: ${snapshot.volume24h.toFixed(2)}
+
+
+    Price Momentum:
+
+    ${momentumStrings}
+
+
+    Based on this complete picture, decide whether to BUY, SELL, or HOLD.
+
+    A SELL signal implies closing any open LONG position.
+
+    `;
+
+    };
+
+
+    const tradingTool = {
+        type: 'function' as const,
+        function: {
+            name: 'make_trading_decision',
+            description: 'Makes a trading decision based on market analysis.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    reasoning: {
+                        type: 'string',
+                        description: "A concise explanation for the trading decision based on the provided data.",
+                    },
+                    signal: {
+                        type: 'string',
+                        enum: ['BUY', 'SELL', 'HOLD'],
+                        description: "The trading signal.",
+                    },
+                    confidence: {
+                        type: 'number',
+                        description: "The confidence in the signal from 0.0 to 1.0.",
+                    },
+                },
+                required: ['reasoning', 'signal', 'confidence'],
+            },
+        },
+    };
+
+
+    // --- Mock Provider ---
+
+    const createMockLLM = async (): Promise<LLMDecision> => {
+        await new Promise(resolve => setTimeout(resolve, 20)); // Simulate delay
+        const signals = ['BUY', 'SELL', 'HOLD'] as const;
+        const randomSignal = signals[Math.floor(Math.random() * signals.length)];
+        return {
+            signal: randomSignal,
+            reasoning: `Mock response: Signal is ${randomSignal}.`,
+            confidence: Math.random() * (0.9 - 0.6) + 0.6, // Random confidence between 0.6 and 0.9
+        };
+    };
+
+
+    // --- OpenAI Provider ---
+
+    const createOpenAILLM = async (
+        snapshot: MarketSnapshot,
+        config: AppConfig
+    ): Promise<LLMDecision> => {
+        if (!config.api_key) {
+            throw new Error("OpenAI API key is missing.");
+        }
+        const client = getOpenAIClient(config.api_key);
+        const promptText = createPromptText(snapshot);
+        const messages = [
+            { role: 'system' as const, content: config.system_prompt },
+            { role: 'user' as const, content: promptText },
+        ];
+        
+        const startTime = Date.now();
+        try {
+            const response = await client.chat.completions.create({
+                model: config.model,
+                messages,
+                tools: [tradingTool],
+                tool_choice: { type: 'function', function: { name: 'make_trading_decision' } },
+                temperature: config.temperature,
+                max_tokens: config.max_tokens,
+            });
+            const latency = (Date.now() - startTime) / 1000;
+
+            const toolCall = response.choices[0]?.message?.tool_calls?.[0];
+            const args = toolCall?.function.arguments;
+            
+            if (!args) {
+                throw new Error("LLM did not return a valid tool call.");
+            }
+            
+            const parsedArgs = JSON.parse(args);
+            const validatedDecision = LLMDecisionSchema.parse(parsedArgs);
+
+            await logToKeywordsAI(config, config.model, messages, response.choices[0]?.message, response.usage, latency);
+
+            return validatedDecision;
+
+        } catch (error) {
+            console.error('❌ OpenAI API call failed:', error);
+            return { signal: 'HOLD', reasoning: 'LLM call failed, defaulting to HOLD.', confidence: 0 };
+        }
+    };
+
+
+    // --- Main Strategy Function ---
+
+    export const getLLMDecision: StrategyFn = async (
+        snapshot: MarketSnapshot,
+        config: AppConfig,
+    ): Promise<LLMDecision> => {
+        switch (config.provider) {
+            case 'MOCK':
+                return createMockLLM();
+            case 'OPENAI':
+                return createOpenAILLM(snapshot, config);
+            case 'GEMINI':
+                throw new Error('GEMINI provider is not yet implemented.');
+            default:
+                console.error(`Unknown LLM provider: ${config.provider}. Defaulting to HOLD.`);
+                return { signal: 'HOLD', reasoning: 'Unknown LLM provider.', confidence: 0 };
+        }
+    };
+  run_backtest.ts: >-
+    import { config } from './src/lib/config';
+
+    import { loadData } from './src/lib/data-feeder';
+
+    import { createMarketSnapshot } from './src/lib/analysis';
+
+    import { getLLMDecision } from './src/lib/llm';
+
+    import { createBacktestEngine } from './src/lib/backtest-engine';
+
+    import { generateReport } from './src/lib/reporting';
+
+    import type { AccountState, Trade, OHLCV } from './src/types';
+
+    import chalk from 'chalk';
+
+
+    const closeFinalPosition = (accountState: AccountState, lastCandle: OHLCV):
+    AccountState => {
+        if (!accountState.position) {
+            return accountState;
+        }
+        
+        console.log(chalk.yellow('Closing open position at the end of the backtest...'));
+        const { position } = accountState;
+        const finalTradeValue = lastCandle.close * position.size;
+        const finalTrade: Trade = {
+            entryTimestamp: position.entryTimestamp,
+            exitTimestamp: lastCandle.timestamp,
+            entryPrice: position.entryPrice,
+            exitPrice: lastCandle.close,
+            size: position.size,
+            pnl: (lastCandle.close - position.entryPrice) * position.size,
+            pnlPercentage: ((lastCandle.close - position.entryPrice) / position.entryPrice) * 100,
+        };
+
+        return {
+            ...accountState,
+            cash: accountState.cash + finalTradeValue,
+            position: null,
+            trades: [...accountState.trades, Object.freeze(finalTrade)],
+        };
+    }
+
+
+
+    const main = async () => {
+      console.log(chalk.bold.inverse(' --- Starting Scalper.ai Backtest --- '));
+      
+      const historicalData = await loadData(config.data.file_path);
+      if (historicalData.length === 0) {
+        console.error('No data to process. Exiting.');
+        return;
+      }
+      
+      const runBacktest = createBacktestEngine(config);
+
+      let accountState: AccountState = {
+        cash: config.account.initial_cash,
+        position: null,
+        trades: [],
+        initialValue: config.account.initial_cash,
+        peakValue: config.account.initial_cash,
+        maxDrawdown: 0,
+      };
+
+      // The main backtesting loop
+      for (let i = 0; i < historicalData.length; i++) {
+        const currentData = historicalData[i];
+        if (!currentData) continue;
+        // Slice up to `i` to get history *before* the current point
+        const history = historicalData.slice(0, i);
+        
+        // 1. Analyze market (using history + current data point)
+        const marketSnapshot = createMarketSnapshot(currentData, history, config);
+
+        // 2. Get signal from LLM (only decide to enter if not in a position)
+        const decision = accountState.position
+          ? { signal: 'HOLD', reasoning: 'Already in position.', confidence: 1.0 }
+          : await getLLMDecision(marketSnapshot, config);
+
+        if (i % 100 === 0) { // Log progress periodically
+            const status = accountState.position ? `IN POS @ ${accountState.position.entryPrice.toFixed(2)}` : 'FLAT';
+            console.log(`[${new Date(currentData.timestamp * 1000).toISOString()}] Price: ${marketSnapshot.currentPrice.toFixed(2)}, Signal: ${decision.signal}, Status: ${status}, Cash: ${accountState.cash.toFixed(2)}`);
+        }
+
+        // 3. Execute strategy
+        accountState = runBacktest(
+          accountState,
+          decision,
+          currentData,
+        );
+
+        // 4. Update portfolio value and drawdown after trade execution
+        const currentPortfolioValue = accountState.cash + (accountState.position ? accountState.position.size * currentData.close : 0);
+        const peakValue = Math.max(accountState.peakValue, currentPortfolioValue);
+        const drawdown = peakValue > 0 ? (peakValue - currentPortfolioValue) / peakValue : 0;
+        const maxDrawdown = Math.max(accountState.maxDrawdown, drawdown);
+
+        accountState = { ...accountState, peakValue, maxDrawdown };
+      }
+
+      // 5. Finalize and report
+      const lastDataPoint = historicalData[historicalData.length - 1];
+      if (lastDataPoint) {
+          accountState = closeFinalPosition(accountState, lastDataPoint);
+      }
+
+      generateReport(accountState, config);
+      console.log(chalk.bold.inverse(' --- Backtest Complete --- '));
+    };
+
+
+    main().catch(err => {
+        console.error("An unexpected error occurred:", err);
+        process.exit(1);
+    });
+  src/reporting.ts: '//TODO: delete thisfile'
+approved: true

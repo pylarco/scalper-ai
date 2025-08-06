@@ -26,7 +26,11 @@
     "docs/plan.md",
     "package.json",
     "tsconfig.json",
-    "src"
+    ".env.example",
+    "src",
+    "run_backtest.ts",
+    "config",
+    "data"
   ],
   "ignore": {
     "useGitignore": true,
