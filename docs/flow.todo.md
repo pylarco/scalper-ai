@@ -1,3 +1,16 @@
+create the most comprehensive readme that useful for regular user, technical user, programmer, trader user
+
+===
+
+make sure aligment with thedocs/plan.md
+
+===
+
+
+
+
+
+
 create the chatgpt prompt for me
 
 all I want is to create bun.sh app local development named scalper-ai-backtest

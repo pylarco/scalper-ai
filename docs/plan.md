@@ -1,5 +1,10 @@
 
+execute the docs/plan.md . follow below rules
 
+1. no OOP, no Classes
+2. immutable
+3. use HOF
+4. no type of any, unknown or even casting as
 
 
 ===

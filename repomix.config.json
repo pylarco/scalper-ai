@@ -25,7 +25,8 @@
   "include": [
     "docs/plan.md",
     "package.json",
-    "tsconfig.json"
+    "tsconfig.json",
+    "src"
   ],
   "ignore": {
     "useGitignore": true,
